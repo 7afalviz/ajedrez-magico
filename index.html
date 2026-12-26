@@ -81,6 +81,12 @@ header h1{font-size:clamp(22px,5vw,34px)}
 .historia{background:var(--blanco);border-radius:20px;padding:14px 16px}
 .historia h3{font-size:24px;margin-bottom:6px} .historia p{margin:0}
 
+.marco{position:relative}
+.corona{position:absolute;inset:0;z-index:5;background:rgba(37,33,92,.75);display:grid;place-items:center;border-radius:22px;padding:10px}
+.corona>div{display:grid;grid-template-columns:1fr 1fr;gap:10px;background:var(--cielo);border-radius:18px;padding:14px;max-width:100%}
+.corona h3{grid-column:1/-1;text-align:center;font-size:20px}
+.btn[aria-pressed="true"]{background:var(--uva);color:#fff}
+
 /* Confeti */
 .confeti{position:fixed;top:-30px;z-index:20;pointer-events:none;font-size:24px;animation:cae linear forwards}
 @keyframes cae{to{transform:translateY(110vh) rotate(540deg)}}
@@ -275,6 +281,320 @@ function elegirPeon(tab, color, listo, azar = Math.random) {
 }
 </script>
 
+<script id="motor">
+/* ================= MOTOR COMPLETO (enroque, al paso, coronación) =================
+   Tablero de 64 casillas (a1=0 … h8=63). Mayúsculas = blancas, minúsculas = negras.
+   Estado: { t, blancas (turno), enroque:'KQkq', paso, reloj } */
+const Motor = (() => {
+  const SALTOS = [[1,2],[2,1],[2,-1],[1,-2],[-1,-2],[-2,-1],[-2,1],[-1,2]];
+  const R = [[1,0],[-1,0],[0,1],[0,-1]], D = [[1,1],[1,-1],[-1,1],[-1,-1]], TODAS = R.concat(D);
+  const dest = dirs => Array.from({ length: 64 }, (_, i) => dirs.map(([dx, dy]) => {
+    const l = []; let x = i % 8 + dx, y = (i >> 3) + dy;
+    while (x >= 0 && x < 8 && y >= 0 && y < 8) { l.push(y * 8 + x); x += dx; y += dy; }
+    return l;
+  }).filter(l => l.length));
+  const RAYOS_R = dest(R), RAYOS_D = dest(D), REY = dest(TODAS).map(r => r.map(l => l[0])), CAB = dest(SALTOS).map(r => r.map(l => l[0]));
+  const esBlanca = p => p < 'a';
+
+  function atacada(t, s, porBlancas) {
+    const [n, k, b, r, q, p] = porBlancas ? 'NKBRQP' : 'nkbrqp';
+    for (const d of CAB[s]) if (t[d] === n) return true;
+    for (const d of REY[s]) if (t[d] === k) return true;
+    for (const l of RAYOS_R[s]) for (const d of l) { if (t[d]) { if (t[d] === r || t[d] === q) return true; break; } }
+    for (const l of RAYOS_D[s]) for (const d of l) { if (t[d]) { if (t[d] === b || t[d] === q) return true; break; } }
+    const y = (s >> 3) + (porBlancas ? -1 : 1), x = s % 8;
+    if (y >= 0 && y < 8 && ((x > 0 && t[y * 8 + x - 1] === p) || (x < 7 && t[y * 8 + x + 1] === p))) return true;
+    return false;
+  }
+  const jaque = e => { const s = e.t.indexOf(e.blancas ? 'K' : 'k'); return s >= 0 && atacada(e.t, s, !e.blancas); };
+
+  function pseudo(e) {
+    const { t, blancas } = e, res = [];
+    const add = (a, b, f) => res.push({ a, b, f });
+    for (let a = 0; a < 64; a++) {
+      const p = t[a]; if (!p || esBlanca(p) !== blancas) continue;
+      const k = p.toUpperCase();
+      const libreORival = b => !t[b] || esBlanca(t[b]) !== blancas;
+      if (k === 'P') {
+        const d = blancas ? 8 : -8, x = a % 8, salida = blancas ? 1 : 6, ult = blancas ? 7 : 0;
+        const pon = (b, f) => { if ((b >> 3) === ult) for (const q of 'qrbn') add(a, b, q); else add(a, b, f); };
+        const uno = a + d;
+        if (uno >= 0 && uno < 64 && !t[uno]) { pon(uno); if ((a >> 3) === salida && !t[uno + d]) add(a, uno + d, 'doble'); }
+        for (const dx of [-1, 1]) {
+          const b = uno + dx; if (x + dx < 0 || x + dx > 7 || b < 0 || b > 63) continue;
+          if (t[b] && esBlanca(t[b]) !== blancas) pon(b); else if (b === e.paso) add(a, b, 'paso');
+        }
+      } else if (k === 'N' || k === 'K') {
+        for (const b of (k === 'N' ? CAB : REY)[a]) if (libreORival(b)) add(a, b);
+      } else {
+        const rayos = k === 'R' ? [RAYOS_R[a]] : k === 'B' ? [RAYOS_D[a]] : [RAYOS_R[a], RAYOS_D[a]];
+        for (const g of rayos) for (const l of g) for (const b of l) { if (libreORival(b)) add(a, b); if (t[b]) break; }
+      }
+      if (k === 'K' && a === (blancas ? 4 : 60) && !atacada(t, a, !blancas)) {
+        const torre = blancas ? 'R' : 'r';
+        if (e.enroque.includes(blancas ? 'K' : 'k') && t[a + 3] === torre && !t[a + 1] && !t[a + 2] && !atacada(t, a + 1, !blancas)) add(a, a + 2, 'corto');
+        if (e.enroque.includes(blancas ? 'Q' : 'q') && t[a - 4] === torre && !t[a - 1] && !t[a - 2] && !t[a - 3] && !atacada(t, a - 1, !blancas)) add(a, a - 2, 'largo');
+      }
+    }
+    return res;
+  }
+
+  function hacer(e, m) {
+    const t = e.t.slice(), p = t[m.a], come = !!t[m.b] || m.f === 'paso';
+    t[m.b] = p; t[m.a] = '';
+    if (m.f === 'paso') t[m.b + (e.blancas ? -8 : 8)] = '';
+    if (m.f === 'corto') { t[m.a + 1] = t[m.a + 3]; t[m.a + 3] = ''; }
+    if (m.f === 'largo') { t[m.a - 1] = t[m.a - 4]; t[m.a - 4] = ''; }
+    if (m.f && 'qrbn'.includes(m.f)) t[m.b] = e.blancas ? m.f.toUpperCase() : m.f;
+    let enroque = e.enroque;
+    for (const [s, letras] of [[4,'KQ'],[60,'kq'],[0,'Q'],[7,'K'],[56,'q'],[63,'k']])
+      if (m.a === s || m.b === s) for (const l of letras) enroque = enroque.replace(l, '');
+    return { t, blancas: !e.blancas, enroque, paso: m.f === 'doble' ? (m.a + m.b) / 2 : -1,
+             reloj: come || p === 'p' || p === 'P' ? 0 : e.reloj + 1 };
+  }
+  const legales = e => pseudo(e).filter(m => {
+    const n = hacer(e, m), rey = n.t.indexOf(e.blancas ? 'K' : 'k');
+    return rey < 0 || !atacada(n.t, rey, !e.blancas);
+  });
+
+  const clave = e => e.t.map(p => p || '.').join('') + e.blancas + e.enroque + e.paso;
+  /* 'mate' | 'ahogado' | 'material' | 'repeticion' | 'cincuenta' | null */
+  function final(e, historia = []) {
+    if (!legales(e).length) return jaque(e) ? 'mate' : 'ahogado';
+    const resto = e.t.filter(p => p && p !== 'k' && p !== 'K');
+    if (!resto.length || (resto.length === 1 && 'nNbB'.includes(resto[0]))) return 'material';
+    if (historia.filter(h => h === clave(e)).length >= 3) return 'repeticion';
+    return e.reloj >= 100 ? 'cincuenta' : null;
+  }
+
+  /* ---------- Búsqueda ---------- */
+  const VALOR = { p:100, n:300, b:310, r:500, q:900, k:0 };
+  const material = e => { let v = 0; for (const p of e.t) if (p) v += esBlanca(p) ? VALOR[p.toLowerCase()] : -VALOR[p]; return e.blancas ? v : -v; };
+  function evalua(e) {
+    let v = 0, mayores = 0;
+    for (const p of e.t) if (p && !'pPkK'.includes(p)) mayores += VALOR[p.toLowerCase()];
+    const final_ = mayores <= 1300;
+    for (let s = 0; s < 64; s++) {
+      const p = e.t[s]; if (!p) continue;
+      const k = p.toLowerCase(), b = esBlanca(p), x = s % 8, y = s >> 3, av = b ? y : 7 - y;
+      const centro = 6 - Math.abs(x - 3.5) - Math.abs(y - 3.5);
+      let w = VALOR[k];
+      if (k === 'p') w += av * av * (final_ ? 4 : 1.5) + (x > 1 && x < 6 ? av * 3 : 0);
+      else if (k === 'n' || k === 'b') w += centro * 7 - (av === 0 ? 15 : 0);
+      else if (k === 'q') w += centro * 2;
+      else if (k === 'k') w += final_ ? centro * 8 : (av === 0 && (x < 3 || x > 5) ? 35 : -av * 15);
+      v += b ? w : -w;
+    }
+    /* sin piezas enemigas: empujar al rey rival a la esquina y acercar el propio */
+    if (final_) {
+      const K = e.t.indexOf('K'), k = e.t.indexOf('k'), d = Math.abs(K % 8 - k % 8) + Math.abs((K >> 3) - (k >> 3));
+      const borde = s => Math.abs(s % 8 - 3.5) + Math.abs((s >> 3) - 3.5);
+      if (v > 200) v += borde(k) * 20 - d * 8; else if (v < -200) v -= borde(K) * 20 - d * 8;
+    }
+    return e.blancas ? v : -v;
+  }
+  const orden = (e, l) => l.map(m => [e.t[m.b] ? 10 * VALOR[e.t[m.b].toLowerCase()] - VALOR[e.t[m.a].toLowerCase()] / 10 + 1000 : m.f === 'q' ? 900 : 0, m])
+    .sort((a, b) => b[0] - a[0]).map(x => x[1]);
+  function quieta(e, al, be, f, n) {
+    const base = f(e); if (base >= be || n <= 0) return base; if (base > al) al = base;
+    for (const m of orden(e, pseudo(e).filter(m => e.t[m.b] || m.f === 'q'))) {
+      const s = hacer(e, m), rey = s.t.indexOf(e.blancas ? 'K' : 'k');
+      if (atacada(s.t, rey, !e.blancas)) continue;
+      const v = -quieta(s, -be, -al, f, n - 1);
+      if (v >= be) return v; if (v > al) al = v;
+    }
+    return al;
+  }
+  function negamax(e, d, al, be, f, ply) {
+    if (d <= 0) {
+      if (jaque(e) && !legales(e).length) return -100000 + ply;
+      return quieta(e, al, be, f, 6);
+    }
+    const l = legales(e);
+    if (!l.length) return jaque(e) ? -100000 + ply : 0;
+    for (const m of orden(e, l)) {
+      const v = -negamax(hacer(e, m), d - 1, -be, -al, f, ply + 1);
+      if (v >= be) return v; if (v > al) al = v;
+    }
+    return al;
+  }
+  /* nivel 0 fácil, 1 medio, 2 difícil */
+  function elegir(e, nivel, azar = Math.random, historia = []) {
+    const l = orden(e, legales(e)); if (!l.length) return null;
+    const prof = [1, 2, 3][nivel], ruido = [180, 45, 6][nivel];
+    let mejor = null, top = -Infinity;
+    for (const m of l) {
+      const s = hacer(e, m);
+      let v = -negamax(s, prof - 1, -Infinity, Infinity, evalua, 1) + azar() * ruido;
+      if (historia.includes(clave(s))) v -= 60;
+      if (final(s) === 'ahogado' && material(e) > 200) v -= 800;
+      if (v > top) { top = v; mejor = m; }
+    }
+    return mejor;
+  }
+
+  /* ¿El bando que mueve da mate en n jugadas como máximo? */
+  const daMate = (e, n) => legales(e).filter(m => fuerzaMate(hacer(e, m), n));
+  function fuerzaMate(s, n) {          // s: le toca al defensor
+    const l = legales(s);
+    if (!l.length) return jaque(s);
+    return n > 1 && l.every(r => daMate(hacer(s, r), n - 1).length);
+  }
+  /* Material asegurado (para el que acaba de mover) tras la mejor respuesta del rival */
+  const asegura = (s, d = 3) => -negamax(s, d, -Infinity, Infinity, material, 1);
+
+  const COL = 'abcdefgh';
+  const idx = c => COL.indexOf(c[0]) + (c[1] - 1) * 8, nombre = i => COL[i % 8] + ((i >> 3) + 1);
+  /* "Ke1 Rh1 ke8" */
+  function crear(txt, extra = {}) {
+    const t = Array(64).fill('');
+    txt.split(' ').forEach(q => t[idx(q.slice(1))] = q[0]);
+    return { t, blancas: true, enroque: '', paso: -1, reloj: 0, ...extra };
+  }
+  return { crear, legales, hacer, jaque, final, clave, elegir, daMate, fuerzaMate, asegura, material, atacada, idx, nombre };
+})();
+</script>
+
+<script id="avanzado">
+/* ================= NIVELES AVANZADOS (usan el Motor completo) ================= */
+const MATE2 = [
+  { tipo:'mate2', frase:'Jaque mate en 2 jugadas. Primero prepara la trampa con tus Torres.', pos:'Ka1 Rh2 Rh5 pd6 pf6 ka8' },
+  { tipo:'mate2', frase:'Mate en 2. Tu Rey también puede ayudar.', pos:'Kg6 Qd6 pa6 pb7 pd7 ke8' },
+  { tipo:'mate2', frase:'Mate en 2. Piensa qué hará el Rey oscuro.', pos:'Ka6 Bc8 Rd8 pc6 ph6 kb8' },
+  { tipo:'mate2', frase:'Mate en 2. La mejor jugada no siempre es un jaque.', pos:'Ke6 Qg3 pa6 pc7 pe7 kh8' },
+  { tipo:'mate2', frase:'Reto experto: Torre y Alfil trabajan en equipo.', pos:'Ke7 Rd3 Bf6 pc7 pf7 kg8' }
+];
+const TRUCOS = [
+  { tipo:'tactica', frase:'Horquilla: ataca dos piezas a la vez con tu Caballo. Luego, ¡cobra el premio!', pos:'Ke1 Nb5 ke8 ra8 ph7' },
+  { tipo:'tactica', frase:'Horquilla de Reina: da jaque y amenaza la Torre.', pos:'Kg1 Qd1 Pg2 Ph2 ke8 pf7 rh4' },
+  { tipo:'tactica', frase:'¡Hasta un Peón puede atacar dos piezas!', pos:'Kg1 Pc4 Pd4 nc6 be6 kg8' },
+  { tipo:'tactica', frase:'Clavada: deja a la Reina sin poder escapar, porque detrás está su Rey.', pos:'Kg1 Bf1 Pa4 ke8 qc6 ph7' },
+  { tipo:'tactica', frase:'Rayos X: da jaque y gana lo que se esconde detrás del Rey.', pos:'Kb1 Rh1 ke5 qe8' }
+];
+const ESPECIALES = [
+  { tipo:'especial', frase:'Enroque corto: mueve tu Rey dos casillas hacia la Torre.', pos:'Ke1 Rh1 Pf2 Pg2 Ph2 ke8 qa8', enroque:'K', vale:m => m.f === 'corto' },
+  { tipo:'especial', frase:'Enroque largo: el Rey da dos pasos hacia la Torre lejana.', pos:'Ke1 Ra1 Pa2 Pb2 Pc2 ke8 bg6', enroque:'Q', vale:m => m.f === 'largo' },
+  { tipo:'especial', frase:'Al paso: el Peón oscuro acaba de avanzar 2. ¡Cómelo como si hubiera avanzado 1!', pos:'Ke1 Pe5 pd5 ke8', paso:'d6', vale:m => m.f === 'paso' },
+  { tipo:'especial', frase:'Coronación: lleva el Peón al final. Elige la pieza que ataque al Rey y a la Reina.', pos:'Kb1 Pe7 kf6 qc7', vale:m => m.f === 'n' }
+];
+const PARTIDAS = [
+  { tipo:'partida', frase:'Encierra al Rey con tus dos Torres y da jaque mate.', pos:'Ke1 Ra1 Rh1 ke5' },
+  { tipo:'partida', frase:'Da mate con la Reina. ¡Cuidado con ahogar al Rey!', pos:'Ke1 Qd1 ke5' },
+  { tipo:'partida', frase:'Mini ejército. Gana el que dé jaque mate.', pos:'Ke1 Ra1 Ng1 Pf2 Pg2 Ph2 ke8 ra8 ng8 pf7 pg7 ph7' },
+  { tipo:'partida', frase:'¡La partida completa! Saca tus piezas y protege a tu Rey.', enroque:'KQkq',
+    pos:'Ra1 Nb1 Bc1 Qd1 Ke1 Bf1 Ng1 Rh1 Pa2 Pb2 Pc2 Pd2 Pe2 Pf2 Pg2 Ph2 ra8 nb8 bc8 qd8 ke8 bf8 ng8 rh8 pa7 pb7 pc7 pd7 pe7 pf7 pg7 ph7' }
+];
+const LETRA = { k:'R', q:'Q', r:'T', b:'A', n:'C', p:'P' };
+const vista = g => Object.fromEntries(g.t.map((p, i) => p && [Motor.nombre(i), { t: LETRA[p.toLowerCase()], c: p < 'a' ? 'b' : 'n' }]).filter(Boolean));
+let dificultad = 0;
+
+function iniciarMotor(r) {
+  E.g = Motor.crear(r.pos, { enroque: r.enroque || '', paso: r.paso ? Motor.idx(r.paso) : -1 });
+  E.tab = vista(E.g); E.fase = 1; E.historia = [Motor.clave(E.g)]; E.atras = [];
+  E.base = Motor.material(E.g);
+}
+const destinos = s => Motor.legales(E.g).filter(m => m.a === Motor.idx(s));
+const poner = (g, llega) => { E.g = g; E.tab = vista(g); E.sel = null; E.pistas = []; pintar(llega); };
+
+function tocarMotor(s) {
+  const p = E.tab[s];
+  if (p && p.c === 'b') {
+    E.sel = E.sel === s ? null : s; pintar();
+    if (E.sel) decir(destinos(s).length ? 'Toca un punto verde.' : 'Esta pieza no puede moverse ahora.' + (Motor.jaque(E.g) ? ' Tu Rey está en jaque.' : ''));
+    return;
+  }
+  if (!E.sel) return decir('Primero toca una pieza blanca.', 'casi');
+  const ms = destinos(E.sel).filter(m => m.b === Motor.idx(s));
+  if (!ms.length) return decir('Casi. Mira los puntos verdes.', 'casi');
+  if (ms.length > 1) return elegirCoronacion(ms);
+  jugarMotor(ms[0]);
+}
+function elegirCoronacion(ms) {
+  E.fin = true;
+  const v = document.createElement('div'); v.className = 'corona';
+  v.innerHTML = '<div><h3>¿En qué se convierte tu Peón?</h3>' + ms.map(m => `<button class="ficha" data-f="${m.f}">${dibujo(LETRA[m.f])}${NOMBRES[LETRA[m.f]]}</button>`).join('') + '</div>';
+  $('.marco').appendChild(v);
+  v.querySelectorAll('button').forEach(b => b.onclick = () => { v.remove(); E.fin = false; jugarMotor(ms.find(m => m.f === b.dataset.f)); });
+}
+
+function jugarMotor(m) {
+  const antes = E.g, r = lista()[E.i], sig = Motor.hacer(antes, m), llega = Motor.nombre(m.b);
+  if (r.tipo === 'partida') { E.atras.push({ g: antes, historia: E.historia.slice() }); E.historia.push(Motor.clave(sig)); poner(sig, llega); return trasMiJugada(); }
+  poner(sig, llega);
+  const fallo = texto => { E.fin = true; E.fallos++; decir(texto, 'casi'); temporizador = setTimeout(() => { E.fin = false; poner(antes); }, 1800); };
+  if (r.tipo === 'especial') {
+    if (!r.vale(m)) return fallo(m.f === 'q' ? '¡Una Reina! Pero aquí hay algo mejor. ¿Quién salta en L?' : 'Buena jugada, pero busca el movimiento especial.');
+    return ganar(E.fallos === 0, '¡Movimiento especial conseguido!');
+  }
+  if (r.tipo === 'mate2') {
+    if (Motor.final(sig) === 'mate') return ganar(E.fallos === 0, '¡Jaque mate!');
+    if (E.fase === 2) return fallo('Casi. El Rey oscuro todavía escapa.');
+    if (!Motor.fuerzaMate(sig, 2)) return fallo('Con esa jugada el Rey oscuro se escapa. Piensa en su respuesta.');
+    return responder(Motor.legales(sig)[0], '¡Gran jugada! Ahora remata con jaque mate.');
+  }
+  /* táctica: asegurar material en la primera jugada y cobrarlo en la segunda */
+  const gana = Motor.asegura(sig) - E.base >= 200;
+  if (!gana) return fallo(E.fase === 1 ? 'Casi. Busca una jugada que ataque fuerte.' : '¡Uy! Ahora toca cobrar el premio. Prueba otra vez.');
+  if (E.fase === 2) {
+    if (Motor.material(E.g) * -1 - E.base < 200) return fallo('Todavía no. ¡Come el premio ahora!');
+    return ganar(E.fallos === 0, '¡Truco de campeón!');
+  }
+  responder(Motor.elegir(sig, 2, () => 0), '¡Qué truco! Ahora gana la pieza.');
+}
+function responder(resp, texto) {
+  E.fin = true; decir('A ver qué hace Búho…');
+  temporizador = setTimeout(() => { poner(Motor.hacer(E.g, resp), Motor.nombre(resp.b)); E.fase = 2; E.fin = false; decir(texto, 'bien'); }, 900);
+}
+
+/* ---------- Partidas contra Búho ---------- */
+const EMPATE = { ahogado:'Rey ahogado: es empate.', material:'No quedan piezas para dar mate: empate.', repeticion:'La posición se repitió 3 veces: empate.', cincuenta:'50 jugadas sin avanzar: empate.' };
+function revisar() {
+  const f = Motor.final(E.g, E.historia); if (!f) return false;
+  E.fin = true;
+  if (f === 'mate' && !E.g.blancas) {
+    const n = E.usoPista ? 1 : dificultad + 1;
+    premiar(E.modo + E.i, n); confeti(); barra(); $('#siguiente').classList.add('verde');
+    decir(`¡Jaque mate! ¡Ganaste la partida! ${'⭐'.repeat(n)}`, 'bien');
+  } else decir((f === 'mate' ? 'Jaque mate de Búho. ¡Jugaste muy bien!' : EMPATE[f]) + ' Toca Reiniciar o Deshacer.', 'casi');
+  return true;
+}
+function trasMiJugada() {
+  if (revisar()) return;
+  E.fin = true; decir(Motor.jaque(E.g) ? '¡Me diste jaque! Pensando…' : 'Me toca. Pensando…');
+  temporizador = setTimeout(() => {
+    const m = Motor.elegir(E.g, dificultad, Math.random, E.historia), sig = Motor.hacer(E.g, m);
+    E.historia.push(Motor.clave(sig)); poner(sig, Motor.nombre(m.b));
+    if (revisar()) return;
+    E.fin = false; decir(Motor.jaque(sig) ? '¡Jaque! Protege a tu Rey.' : 'Tu turno.', Motor.jaque(sig) ? 'casi' : '');
+  }, 500);
+}
+function deshacer() {
+  const previo = E.atras.pop(); if (!previo) return;
+  clearTimeout(temporizador);
+  E.historia = previo.historia; E.fin = false; E.usoPista = true; poner(previo.g); decir('Volvimos atrás. Piensa con calma.');
+}
+function pistaMotor() {
+  const r = lista()[E.i], l = Motor.legales(E.g);
+  let m;
+  if (r.tipo === 'especial') m = l.find(r.vale);
+  else if (r.tipo === 'mate2') m = E.fase === 2 ? l.find(x => Motor.final(Motor.hacer(E.g, x)) === 'mate') : Motor.daMate(E.g, 2)[0];
+  else if (r.tipo === 'tactica') m = l.map(x => { const s = Motor.hacer(E.g, x); return [E.fase === 2 ? -Motor.material(s) + Motor.asegura(s) / 1000 : Motor.asegura(s), x]; }).sort((a, b) => b[0] - a[0])[0][1];
+  else m = Motor.daMate(E.g, 1)[0] || Motor.elegir(E.g, 2, () => 0, E.historia);
+  if (!m) return decir('Toca Reiniciar para empezar de nuevo.', 'casi');
+  E.sel = Motor.nombre(m.a); E.pistas = [Motor.nombre(m.b)]; pintar();
+  decir(r.tipo === 'especial' && m.f === 'n' ? 'Mira la casilla que brilla y elige el Caballo.' : 'Mira la casilla que brilla. ✨');
+}
+function controlesPartida() {
+  const d = document.createElement('div'); d.className = 'fila';
+  d.innerHTML = ['😊 Fácil', '🤔 Medio', '🔥 Difícil'].map((t, i) => `<button class="btn" data-d="${i}" aria-pressed="${i === dificultad}">${t}</button>`).join('') + '<button class="btn" id="deshacer">↩ Deshacer</button>';
+  $('.lado .guia').after(d);
+  d.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+    dificultad = +b.dataset.d; d.querySelectorAll('[data-d]').forEach(x => x.setAttribute('aria-pressed', x === b)); cargar(E.i);
+  });
+  $('#deshacer').onclick = deshacer;
+}
+</script>
+
 <script>
 /* ======================= INTERFAZ ======================= */
 
@@ -342,7 +662,7 @@ function crearTablero() {
   }
 }
 function pintar(llega) {
-  const legales = E.sel ? movimientos(E.tab, E.sel, E.muros) : [];
+  const legales = !E.sel ? [] : E.g ? destinos(E.sel).map(m => Motor.nombre(m.b)) : movimientos(E.tab, E.sel, E.muros);
   document.querySelectorAll('.casilla').forEach(b => {
     const s = b.dataset.s, p = E.tab[s];
     let html = p ? dibujo(p.t, p.c) : '', que = p ? NOMBRES[p.t] + (p.c === 'b' ? ' blanco' : ' oscuro') : 'vacía';
@@ -361,6 +681,7 @@ function pintar(llega) {
 /* Un toque en una pieza propia la elige; el siguiente toque en un punto verde la mueve */
 function tocar(s) {
   if (E.fin) return;
+  if (E.g) return tocarMotor(s);
   const p = E.tab[s];
   if (p && p.c === 'b') {
     E.sel = E.sel === s ? null : s; pintar();
@@ -425,7 +746,7 @@ function turnoBuho() {
 
 function ganar(limpio, frase) {
   E.fin = true;
-  const n = 1 + (limpio ? 1 : 0) + (E.usoPista ? 0 : 1);
+  const n = E.usoPista ? 1 : limpio ? 3 : 2;   // 3 estrellas: sin pista y sin fallos
   premiar(E.modo + E.i, n);
   confeti();
   decir(`${frase} Ganaste ${'⭐'.repeat(n)}`, 'bien');
@@ -437,6 +758,7 @@ function ganar(limpio, frase) {
 function pista() {
   if (E.fin) return;
   E.usoPista = true; E.sel = null;
+  if (E.g) return pistaMotor();
   if (NIVELES[E.modo].caza) {
     const pieza = Object.keys(E.tab)[0], ruta = camino(E.tab, pieza, E.metas, E.muros);
     if (!ruta) return decir('Toca Reiniciar para empezar de nuevo.', 'casi');
@@ -459,7 +781,11 @@ const NIVELES = {
   aventura:{ nombre:'Lluvia de estrellas', desc:'Recoge varias en un viaje.', icono:'A', color:'#c9b8ff', lista:AVENTURAS, caza:true },
   salvar:  { nombre:'Salva al Rey', desc:'Huye, come o tapa.', icono:'R', color:'#9ed8ff', lista:SALVAR },
   mate:    { nombre:'Jaque mate', desc:'Gana en una sola jugada.', icono:'Q', color:'#ffc2e2', lista:MATES },
-  batalla: { nombre:'Batalla de peones', desc:'¡Juega contra Búho!', icono:'P', color:'#ffc08a', lista:BATALLAS }
+  batalla: { nombre:'Batalla de peones', desc:'¡Juega contra Búho!', icono:'P', color:'#ffc08a', lista:BATALLAS },
+  mate2:   { nombre:'Mate en 2', desc:'Piensa dos jugadas.', icono:'T', color:'#ffe08a', lista:MATE2 },
+  trucos:  { nombre:'Trucos de campeón', desc:'Horquilla, clavada y rayos X.', icono:'C', color:'#b5f0e4', lista:TRUCOS },
+  especial:{ nombre:'Jugadas especiales', desc:'Enroque, al paso y coronación.', icono:'R', color:'#d8ccff', lista:ESPECIALES },
+  partida: { nombre:'Partida contra Búho', desc:'Tres niveles de dificultad.', icono:'Q', color:'#ffb59c', lista:PARTIDAS }
 };
 const lista = () => NIVELES[E.modo].lista;
 const hechos = m => NIVELES[m].lista.filter((_, i) => logros[m + i]).length;
@@ -471,9 +797,10 @@ function barra() {
 function cargar(i) {
   clearTimeout(temporizador);
   const modo = E.modo, r = NIVELES[modo].lista[i];
-  E = { modo, i, tab: P(r.tab), muros: r.muros || [], metas: r.metas || (r.meta ? [r.meta] : []), premio: r.premio || '⭐',
+  E = { modo, i, tab: r.tab ? P(r.tab) : {}, muros: r.muros || [], metas: r.metas || (r.meta ? [r.meta] : []), premio: r.premio || '⭐',
         sel: null, pistas: [], jugadas: 0, fallos: 0, usoPista: false, fin: false };
   if (NIVELES[modo].caza) E.minimo = camino(E.tab, Object.keys(E.tab)[0], E.metas, E.muros).length;
+  if (r.pos) iniciarMotor(r);
   pintar(); barra(); decir(r.frase);
   $('#anterior').disabled = i === 0;
   const s = $('#siguiente');
@@ -488,7 +815,7 @@ function cabecera(titulo, enMenu) {
   $('#total').textContent = total();
   window.scrollTo(0, 0);
 }
-const RANGOS = [[0,'Aprendiz Peón'],[15,'Caballo saltarín'],[35,'Alfil veloz'],[55,'Torre valiente'],[75,'Reina brillante'],[90,'Rey del ajedrez']];
+const RANGOS = [[0,'Aprendiz Peón'],[20,'Caballo saltarín'],[45,'Alfil veloz'],[70,'Torre valiente'],[100,'Reina brillante'],[130,'Rey del ajedrez']];
 function menu() {
   E = {}; cabecera('Ajedrez mágico', true);
   const claves = Object.keys(NIVELES);
@@ -510,6 +837,7 @@ function abrir(modo) {
     <div class="fila"><button class="btn" id="anterior">◀ Anterior</button><button class="btn" id="siguiente">Siguiente ▶</button></div></div></div>`;
   E = { modo };
   crearTablero();
+  if (modo === 'partida') controlesPartida();
   $('#pista').onclick = pista;
   $('#reiniciar').onclick = () => { const usada = E.usoPista, f = E.fallos; cargar(E.i); E.usoPista = usada; E.fallos = f; };
   $('#anterior').onclick = () => cargar(E.i - 1);
