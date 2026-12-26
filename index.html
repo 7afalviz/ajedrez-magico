@@ -1,19 +1,18 @@
 <!doctype html>
 <html lang="es">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-UyC0yMuwA0ZbZTUw5NDnANiIzLRcufpGMgcGVdhFE+Q=' 'sha256-1GrvKmPTak/zNIqODxdAU8y/DggF84Itn8xfcPnP348=' 'sha256-z6l9VpdUtC0JitzsEGV4RF2ZrzOwJNFDa0fJWSZgN+Y=' 'sha256-H9vk4yNqzetTU9JU6pkdAK13bTs5F9sOI8s73nypdgM=' 'sha256-P02gVNJFcdn2eUPGKyzn3oX0qhQEBfVffyuufPWx7Jc='; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="manifest" href="manifest.json"><meta name="theme-color" content="#25215c"><link rel="icon" href="icono-192.png">
 <style>body{margin:0}[hidden]{display:none!important}</style>
 <title>Ajedrez mágico</title>
 <meta name="claude:search" content="Juego en español para que niños de 7 a 9 años aprendan ajedrez. Incluye cómo se mueve cada pieza, retos para atrapar estrellas, capturas y jaques en un tablero táctil, con un búho guía y contador de estrellas.">
 <meta name="claude:viewport-fit-sides" content="cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;800&display=swap">
 <style>
 /* Diseño: menú de 3 mundos; en cada nivel, tablero a la izquierda y búho + botones a la derecha (apilado en móvil) */
 :root{
   color-scheme:light;
   --cielo:#dff3ff; --tinta:#25215c; --blanco:#ffffff; --sol:#ffc933; --uva:#6b4ee6;
   --coral:#ff7a6b; --hoja:#17a35b; --claro:#fff3d6; --oscuro:#86aef0;
-  --titulo:'Fredoka','Trebuchet MS',sans-serif; --texto:'Nunito','Trebuchet MS',sans-serif;
+  --titulo:ui-rounded,'Trebuchet MS',system-ui,sans-serif; --texto:ui-rounded,system-ui,sans-serif;
 }
 body{background:var(--cielo);color:var(--tinta);font:800 17px/1.4 var(--texto)}
 *{box-sizing:border-box}
@@ -621,7 +620,10 @@ const NOMBRES = { R:'Rey', Q:'Reina', T:'Torre', A:'Alfil', C:'Caballo', P:'Peó
 /* ---------- Progreso guardado ---------- */
 const CLAVE = 'ajedrez-magico-v1';
 let logros = {};
-try { logros = JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch (e) {}
+try {
+  const g = JSON.parse(localStorage.getItem(CLAVE));
+  logros = Object.fromEntries(Object.entries(g || {}).filter(([k, v]) => /^[a-z]+\d{1,2}$/.test(k) && [1, 2, 3].includes(v)));
+} catch (e) {}
 const total = () => Object.values(logros).reduce((a, b) => a + b, 0);
 function premiar(id, n) {
   logros[id] = Math.max(logros[id] || 0, n);
